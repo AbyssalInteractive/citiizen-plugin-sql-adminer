@@ -15,6 +15,8 @@ publish/
 packages/
 *.nupkg
 NuGet.config.local
+# …but DO commit the vendored Citiizen.Api nupkg so CI can restore it.
+!vendor/local-feed/*.nupkg
 
 # OS
 Thumbs.db
