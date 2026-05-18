@@ -1,0 +1,64 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore
+        run: dotnet restore sqlAdminer/sqlAdminer.csproj
+
+      - name: Build (Release)
+        run: dotnet build sqlAdminer/sqlAdminer.csproj -c Release --no-restore
+
+      - name: Package
+        id: pkg
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart('v')
+          if (-not $version) { $version = "0.0.0-dev" }
+          $outDir  = "release"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+
+          # Plugin payload: the DLL + Npgsql runtime deps, everything in a flat folder
+          # so the plugin host's recursive *.dll scan picks them up.
+          $src = "sqlAdminer/bin/Release/net8.0"
+          $zip = "$outDir/sql-adminer-$version.zip"
+          Compress-Archive -Path "$src/*.dll","$src/*.pdb","$src/*.deps.json" -DestinationPath $zip -Force
+
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          Write-Output "version=$version"   >> $env:GITHUB_OUTPUT
+          Write-Output "zip=$zip"           >> $env:GITHUB_OUTPUT
+          Write-Output "sha256=$hash"       >> $env:GITHUB_OUTPUT
+          Write-Host "Built sql-adminer-$version.zip (sha256: $hash)"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ steps.pkg.outputs.zip }}
+          body: |
+            **SQL Adminer ${{ steps.pkg.outputs.version }}**
+
+            SHA-256: `${{ steps.pkg.outputs.sha256 }}`
+
+            Update the entry in `AbyssalInteractive/citiizen-plugins/manifest.json`:
+            ```json
+            "version": "${{ steps.pkg.outputs.version }}",
+            "downloadUrl": "https://github.com/AbyssalInteractive/citiizen-plugin-sql-adminer/releases/download/${{ github.ref_name }}/sql-adminer-${{ steps.pkg.outputs.version }}.zip",
+            "sha256": "${{ steps.pkg.outputs.sha256 }}"
+            ```

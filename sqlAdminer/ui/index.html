@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>SQL Adminer</title>
+<style>
+  :root {
+    --bg: #1e1f22;
+    --panel: #2b2d31;
+    --panel-2: #3a3c41;
+    --text: #e4e6eb;
+    --muted: #9ba1a8;
+    --accent: #5865f2;
+    --border: #45474d;
+    --danger: #ed4245;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.4 -apple-system, "Segoe UI", Roboto, sans-serif; }
+  #layout { display: grid; grid-template-columns: 240px 1fr; height: 100vh; }
+  aside { background: var(--panel); border-right: 1px solid var(--border); overflow-y: auto; }
+  aside h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); padding: 12px 14px 6px; margin: 0; }
+  aside ul { list-style: none; padding: 0; margin: 0; }
+  aside li { padding: 5px 14px; cursor: pointer; font-size: 13px; }
+  aside li:hover { background: var(--panel-2); }
+  aside li.active { background: var(--accent); color: white; }
+  aside li .schema { color: var(--muted); font-size: 11px; margin-right: 4px; }
+  main { display: flex; flex-direction: column; overflow: hidden; }
+  #tabs { display: flex; gap: 4px; padding: 8px 12px 0; border-bottom: 1px solid var(--border); background: var(--panel); }
+  #tabs button { background: transparent; color: var(--text); border: 0; padding: 8px 14px; cursor: pointer; border-bottom: 2px solid transparent; font: inherit; }
+  #tabs button.active { border-bottom-color: var(--accent); }
+  section.tab { flex: 1; overflow: auto; padding: 14px; display: none; }
+  section.tab.active { display: flex; flex-direction: column; min-height: 0; }
+  #table-header { font-size: 14px; margin-bottom: 8px; color: var(--muted); }
+  #table-header strong { color: var(--text); }
+  .grid-wrap { flex: 1; overflow: auto; border: 1px solid var(--border); border-radius: 4px; }
+  table.grid { border-collapse: separate; border-spacing: 0; width: 100%; }
+  table.grid th, table.grid td { border-bottom: 1px solid var(--border); padding: 6px 10px; text-align: left; white-space: nowrap; max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
+  table.grid th { background: var(--panel); position: sticky; top: 0; z-index: 1; font-weight: 600; }
+  table.grid th.pk::after { content: " 🔑"; opacity: .6; }
+  table.grid td.null { color: var(--muted); font-style: italic; }
+  table.grid td.editable { cursor: text; }
+  table.grid td.editable:hover { background: var(--panel-2); }
+  table.grid td input { width: 100%; background: var(--panel-2); color: var(--text); border: 1px solid var(--accent); padding: 2px 4px; font: inherit; }
+  .row-actions { display: flex; align-items: center; gap: 10px; padding: 8px 4px 0; }
+  button.act { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); padding: 6px 12px; border-radius: 3px; cursor: pointer; font: inherit; }
+  button.act:hover { background: var(--accent); border-color: var(--accent); }
+  button.danger { color: var(--danger); }
+  button.danger:hover { background: var(--danger); color: white; border-color: var(--danger); }
+  #pagination { color: var(--muted); margin-left: auto; }
+  #insert-form { background: var(--panel); border: 1px solid var(--border); padding: 12px; margin-top: 12px; border-radius: 4px; display: none; }
+  #insert-form label { display: block; margin: 6px 0 4px; color: var(--muted); font-size: 11px; }
+  #insert-form input { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border); padding: 4px 6px; font: inherit; }
+  #insert-form .actions { margin-top: 10px; display: flex; gap: 8px; }
+  #sql-input { width: 100%; height: 140px; background: var(--panel); color: var(--text); border: 1px solid var(--border); padding: 8px; font-family: ui-monospace, "Consolas", monospace; font-size: 13px; resize: vertical; }
+  #sql-buttons { padding: 8px 0; }
+  #toast { position: fixed; bottom: 16px; right: 16px; background: var(--panel-2); border: 1px solid var(--border); padding: 8px 14px; border-radius: 4px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  #toast.show { opacity: 1; }
+  #toast.error { border-color: var(--danger); }
+</style>
+</head>
+<body>
+<div id="layout">
+  <aside>
+    <h2>Tables</h2>
+    <ul id="tables-list"></ul>
+  </aside>
+  <main>
+    <div id="tabs">
+      <button class="active" data-tab="browse">Browse</button>
+      <button data-tab="sql">SQL</button>
+    </div>
+
+    <section id="tab-browse" class="tab active">
+      <div id="table-header">Pick a table on the left.</div>
+      <div class="grid-wrap"><table id="rows-table" class="grid"></table></div>
+      <div class="row-actions">
+        <button class="act" id="insert-btn" disabled>+ Row</button>
+        <button class="act" id="refresh-btn">Refresh</button>
+        <span id="pagination"></span>
+      </div>
+      <div id="insert-form"></div>
+    </section>
+
+    <section id="tab-sql" class="tab">
+      <textarea id="sql-input" placeholder="SELECT * FROM your_table LIMIT 100&#10;-- Ctrl+Enter to run"></textarea>
+      <div id="sql-buttons"><button class="act" id="run-sql">Run</button></div>
+      <div class="grid-wrap" style="flex:1"><table id="sql-result" class="grid"></table></div>
+    </section>
+  </main>
+</div>
+<div id="toast"></div>
+
+<script>
+const state = {
+  schema: null,
+  table: null,
+  columns: [],  // [{name, dataType, nullable, isPk}]
+  limit: 100,
+  offset: 0,
+  total: 0,
+};
+
+const $ = sel => document.querySelector(sel);
+const toast = (msg, isError = false) => {
+  const el = $('#toast');
+  el.textContent = msg;
+  el.classList.toggle('error', isError);
+  el.classList.add('show');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.classList.remove('show'), 2200);
+};
+
+async function api(method, url, body) {
+  const res = await fetch(url, {
+    method,
+    headers: body ? {'Content-Type': 'application/json'} : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const text = await res.text();
+  const data = text ? JSON.parse(text) : null;
+  if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+  return data;
+}
+
+// ---- Tables sidebar ----
+
+async function loadTables() {
+  try {
+    const tables = await api('GET', '/api/tables');
+    const ul = $('#tables-list');
+    ul.innerHTML = '';
+    for (const t of tables) {
+      const li = document.createElement('li');
+      li.innerHTML = `<span class="schema">${t.schema}.</span>${t.name}`;
+      li.dataset.schema = t.schema;
+      li.dataset.name = t.name;
+      li.onclick = () => selectTable(t.schema, t.name, li);
+      ul.appendChild(li);
+    }
+  } catch (e) { toast('Failed to list tables: ' + e.message, true); }
+}
+
+async function selectTable(schema, name, li) {
+  state.schema = schema;
+  state.table = name;
+  state.offset = 0;
+  document.querySelectorAll('#tables-list li').forEach(x => x.classList.remove('active'));
+  li.classList.add('active');
+  $('#table-header').innerHTML = `<strong>${schema}.${name}</strong>`;
+  $('#insert-btn').disabled = false;
+  $('#insert-form').style.display = 'none';
+
+  const info = await api('GET', `/api/columns?schema=${encodeURIComponent(schema)}&table=${encodeURIComponent(name)}`);
+  state.columns = info.columns;
+  await loadRows();
+}
+
+// ---- Rows browse + edit ----
+
+async function loadRows() {
+  if (!state.table) return;
+  const url = `/api/rows?schema=${encodeURIComponent(state.schema)}&table=${encodeURIComponent(state.table)}&limit=${state.limit}&offset=${state.offset}`;
+  const data = await api('GET', url);
+  state.total = data.total ?? 0;
+  renderRows(data);
+}
+
+function renderRows(data) {
+  const tbl = $('#rows-table');
+  const pkCols = state.columns.filter(c => c.isPk).map(c => c.name);
+  const hasPk = pkCols.length > 0;
+
+  let html = '<thead><tr>';
+  for (const c of data.columns) {
+    const meta = state.columns.find(x => x.name === c);
+    html += `<th${meta?.isPk ? ' class="pk"' : ''}>${c}</th>`;
+  }
+  if (hasPk) html += '<th></th>';
+  html += '</tr></thead><tbody>';
+
+  data.rows.forEach((row, i) => {
+    html += '<tr>';
+    row.forEach((v, j) => {
+      const colName = data.columns[j];
+      const meta = state.columns.find(x => x.name === colName);
+      const isPk = meta?.isPk ?? false;
+      const editable = hasPk && !isPk;
+      const cls = (v === null ? 'null ' : '') + (editable ? 'editable' : '');
+      const display = v === null ? 'NULL' : escapeHtml(String(v));
+      html += `<td class="${cls.trim()}" data-row="${i}" data-col="${colName}" ${editable ? 'data-editable="1"' : ''}>${display}</td>`;
+    });
+    if (hasPk) {
+      const pkObj = {};
+      pkCols.forEach(p => { pkObj[p] = row[data.columns.indexOf(p)]; });
+      html += `<td><button class="act danger" data-action="delete" data-pk='${JSON.stringify(pkObj)}'>×</button></td>`;
+    }
+    html += '</tr>';
+  });
+  html += '</tbody>';
+  tbl.innerHTML = html;
+  state._lastRows = data.rows;
+  state._lastColumns = data.columns;
+
+  $('#pagination').textContent = `${state.offset + 1}–${Math.min(state.offset + data.rows.length, state.total)} of ${state.total}`;
+
+  // Wire actions
+  tbl.querySelectorAll('td[data-editable="1"]').forEach(td => {
+    td.ondblclick = () => beginEdit(td);
+  });
+  tbl.querySelectorAll('button[data-action="delete"]').forEach(b => {
+    b.onclick = () => deleteRow(JSON.parse(b.dataset.pk));
+  });
+}
+
+function beginEdit(td) {
+  const original = td.classList.contains('null') ? '' : td.textContent;
+  const input = document.createElement('input');
+  input.value = original;
+  td.textContent = '';
+  td.appendChild(input);
+  input.focus();
+  input.select();
+
+  let committed = false;
+  const commit = async () => {
+    if (committed) return;
+    committed = true;
+    const newVal = input.value === '' ? null : input.value;
+    const colName = td.dataset.col;
+    const rowIdx = +td.dataset.row;
+    const pkCols = state.columns.filter(c => c.isPk).map(c => c.name);
+    const pk = {};
+    pkCols.forEach(p => { pk[p] = state._lastRows[rowIdx][state._lastColumns.indexOf(p)]; });
+    try {
+      await api('PATCH', `/api/rows?schema=${encodeURIComponent(state.schema)}&table=${encodeURIComponent(state.table)}`, {
+        pk, set: { [colName]: newVal },
+      });
+      toast(`Updated ${colName}`);
+      await loadRows();
+    } catch (e) {
+      toast('Update failed: ' + e.message, true);
+      td.textContent = original || 'NULL';
+      if (original === '') td.classList.add('null');
+    }
+  };
+  input.onblur = commit;
+  input.onkeydown = e => {
+    if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
+    else if (e.key === 'Escape') {
+      committed = true;
+      td.textContent = original || 'NULL';
+      if (original === '') td.classList.add('null');
+    }
+  };
+}
+
+async function deleteRow(pk) {
+  if (!confirm('Delete this row?')) return;
+  try {
+    await api('DELETE', `/api/rows?schema=${encodeURIComponent(state.schema)}&table=${encodeURIComponent(state.table)}`, { pk });
+    toast('Row deleted');
+    await loadRows();
+  } catch (e) { toast('Delete failed: ' + e.message, true); }
+}
+
+// ---- Insert ----
+
+$('#insert-btn').onclick = () => {
+  const form = $('#insert-form');
+  if (form.style.display === 'block') { form.style.display = 'none'; return; }
+  let html = '';
+  for (const c of state.columns) {
+    html += `<label>${c.name} <span style="opacity:.6">(${c.dataType}${c.nullable ? ', null ok' : ''}${c.isPk ? ', pk' : ''})</span></label>`;
+    html += `<input data-col="${c.name}" placeholder="${c.nullable ? '(empty = NULL)' : ''}" />`;
+  }
+  html += '<div class="actions"><button class="act" id="insert-do">Insert</button><button class="act" id="insert-cancel">Cancel</button></div>';
+  form.innerHTML = html;
+  form.style.display = 'block';
+  $('#insert-do').onclick = doInsert;
+  $('#insert-cancel').onclick = () => { form.style.display = 'none'; };
+};
+
+async function doInsert() {
+  const values = {};
+  document.querySelectorAll('#insert-form input').forEach(i => {
+    const v = i.value;
+    if (v !== '') values[i.dataset.col] = v;
+    // empty = column omitted → DB default / null
+  });
+  try {
+    await api('POST', `/api/rows?schema=${encodeURIComponent(state.schema)}&table=${encodeURIComponent(state.table)}`, values);
+    toast('Row inserted');
+    $('#insert-form').style.display = 'none';
+    await loadRows();
+  } catch (e) { toast('Insert failed: ' + e.message, true); }
+}
+
+$('#refresh-btn').onclick = loadRows;
+
+// ---- SQL tab ----
+
+document.querySelectorAll('#tabs button').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('#tabs button').forEach(x => x.classList.remove('active'));
+    document.querySelectorAll('section.tab').forEach(x => x.classList.remove('active'));
+    btn.classList.add('active');
+    $('#tab-' + btn.dataset.tab).classList.add('active');
+  };
+});
+
+async function runSql() {
+  const sql = $('#sql-input').value.trim();
+  if (!sql) return;
+  try {
+    const data = await api('POST', '/api/sql', { sql });
+    const tbl = $('#sql-result');
+    if (!data.columns?.length) {
+      tbl.innerHTML = `<thead><tr><th>OK</th></tr></thead><tbody><tr><td>Rows affected: ${data.rowsAffected}</td></tr></tbody>`;
+      return;
+    }
+    let html = '<thead><tr>';
+    data.columns.forEach(c => html += `<th>${escapeHtml(c)}</th>`);
+    html += '</tr></thead><tbody>';
+    data.rows.forEach(r => {
+      html += '<tr>';
+      r.forEach(v => html += `<td class="${v === null ? 'null' : ''}">${v === null ? 'NULL' : escapeHtml(String(v))}</td>`);
+      html += '</tr>';
+    });
+    html += '</tbody>';
+    tbl.innerHTML = html;
+    toast(`${data.rows.length} row(s)`);
+  } catch (e) { toast(e.message, true); }
+}
+
+$('#run-sql').onclick = runSql;
+$('#sql-input').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); runSql(); }
+});
+
+function escapeHtml(s) {
+  return s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+loadTables();
+</script>
+</body>
+</html>
