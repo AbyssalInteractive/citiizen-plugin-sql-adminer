@@ -5,7 +5,7 @@ namespace Abyssal.SqlAdminer;
 [Plugin(
     name: "SQL Adminer",
     author: "Abyssal",
-    version: "1.0.0"
+    version: "1.0.1"
 )]
 public class SQLAdminer : Plugin
 {
@@ -32,7 +32,7 @@ public class SQLAdminer : Plugin
             var pg = new PgClient(cfg.ConnectionString);
             _server = new AdminerServer(pg, Server.Log, cfg.Port);
             _server.Start();
-            Server.Log.Info($"[SQLAdminer] listening on http://127.0.0.1:{cfg.Port}/");
+            Server.Log.Info($"[SQLAdminer] listening on http://127.0.0.1:{cfg.Port}/ new version 1.0.1");
         }
         catch (Exception ex)
         {
