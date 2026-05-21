@@ -5,7 +5,7 @@ namespace Abyssal.SqlAdminer;
 [Plugin(
     name: "SQL Adminer",
     author: "Abyssal",
-    version: "1.0.1"
+    version: "1.0.2"
 )]
 public class SQLAdminer : Plugin
 {
